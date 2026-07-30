@@ -1,0 +1,12 @@
+# Despacho Inteligente — Dependencias Python
+# Instalar con: pip install -r requirements.txt
+
+fastapi==0.136.1           # Framework web API
+uvicorn==0.46.0            # Servidor ASGI para FastAPI
+python-multipart==0.0.28   # Para recibir archivos en uploads
+psycopg[binary]>=3.1       # Driver de PostgreSQL (la búsqueda vectorial va con pgvector)
+sentence-transformers>=2.2.2  # Modelo de embeddings multilingüe (REQUERIDO para la búsqueda semántica)
+pypdf==5.9.0               # Extracción de texto de PDFs
+pydantic==2.13.4           # Validación de datos
+python-dotenv==1.2.2       # Leer variables de entorno desde .env
+httpx==0.28.1              # HTTP async client para llamar a Ollama

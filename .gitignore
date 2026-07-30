@@ -1,0 +1,23 @@
+# ── Python ────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ── Secretos y configuración local ────────────────────────
+.env
+.access_token           # token de acceso generado en local
+
+# ── Datos que NO deben subirse al repositorio ─────────────
+# (Los vectores viven ahora en PostgreSQL, fuera del repo.)
+datos/expedientes/*     # documentos reales de clientes (¡confidenciales!)
+!datos/expedientes/.gitkeep
+
+# ── Binarios pesados ──────────────────────────────────────
+*.exe                   # p. ej. OllamaSetup.exe (2GB) no va en el repo
+
+# ── Sistema operativo ─────────────────────────────────────
+.DS_Store
+Thumbs.db
