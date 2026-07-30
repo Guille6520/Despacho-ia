@@ -13,7 +13,7 @@ Cliente para comunicarse con Ollama, el servidor de LLM local.
 
 Instalación de Ollama (el usuario lo hace en su PC):
   1. Descargar desde https://ollama.ai
-  2. En terminal: ollama pull mistral  (o llama3)
+  2. En terminal: ollama pull qwen3:8b  (o el modelo que prefieras)
   3. Ollama queda corriendo en http://localhost:11434
 """
 
@@ -82,7 +82,7 @@ class OllamaClient:
     async def generate(
         self,
         prompt: str,
-        model: str = "mistral",
+        model: str = "qwen3:8b",
         system_prompt: Optional[str] = None,
         temperature: float = 0.3,
     ) -> str:

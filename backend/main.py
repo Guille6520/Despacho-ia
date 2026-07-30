@@ -90,7 +90,7 @@ MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".pdf", ".txt"}
 
 # Modelo de Ollama a usar por defecto
-DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "mistral")
+DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
 
 
 def _load_or_create_token() -> str:

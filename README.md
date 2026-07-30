@@ -17,7 +17,7 @@ abrir e inspeccionar los datos con **TablePlus** como cualquier tabla SQL.
 
 ### 1. Instalar Ollama + modelo
 - Descarga Ollama: https://ollama.ai
-- En terminal: `ollama pull mistral`
+- En terminal: `ollama pull qwen3:8b`
 
 ### 2. PostgreSQL + pgvector
 - Instala PostgreSQL (https://www.postgresql.org) y la extensión pgvector.

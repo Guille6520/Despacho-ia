@@ -51,11 +51,11 @@ print(', '.join(names) if names else 'ninguno')
 " 2>/dev/null || echo "—")
     echo "  ✓ Modelos instalados: $MODELS"
 
-    # Advertir si no hay mistral ni llama3
-    if [[ "$MODELS" != *"mistral"* && "$MODELS" != *"llama"* ]]; then
+    # Advertir si no hay ningún modelo conocido instalado
+    if [[ "$MODELS" != *"qwen"* && "$MODELS" != *"mistral"* && "$MODELS" != *"llama"* ]]; then
         echo ""
         echo "  ⚠️  No tienes ningún modelo instalado."
-        echo "  Instala uno con: ollama pull mistral"
+        echo "  Instala uno con: ollama pull qwen3:8b"
         echo "  (Se hará la descarga una sola vez, ~4GB)"
         echo ""
         read -p "¿Continuar de todas formas? (s/N): " CONTINUE
@@ -79,7 +79,7 @@ else
         echo ""
         echo "  ✗ Ollama no está instalado."
         echo "  Descárgalo gratis desde: https://ollama.ai"
-        echo "  Después ejecuta: ollama pull mistral"
+        echo "  Después ejecuta: ollama pull qwen3:8b"
         echo ""
         exit 1
     fi

@@ -45,7 +45,7 @@ if %errorlevel% neq 0 (
     if %errorlevel% neq 0 (
         echo ✗ Ollama no disponible.
         echo   Descargalo desde: https://ollama.ai
-        echo   Despues ejecuta en una terminal: ollama pull mistral
+        echo   Despues ejecuta en una terminal: ollama pull qwen3:8b
         pause
         exit /b 1
     )
