@@ -3,15 +3,17 @@ test_rag.py
 ===========
 Tests básicos del motor RAG sobre PostgreSQL + pgvector.
 
-Necesitan una base de datos Postgres accesible. Se toma de la variable de
-entorno DATABASE_URL; si no está o no se puede conectar, los tests se SALTAN
-(no fallan). Para no depender de descargar el modelo real de embeddings
-(~470MB), se sustituye por uno falso pero determinista de 384 dimensiones.
+Los de troceado no necesitan nada más que psycopg y numpy instalados. Los de
+ingesta y búsqueda necesitan una base de datos Postgres accesible: se toma de
+la variable de entorno DATABASE_URL; si no está o no se puede conectar, esos
+tests se SALTAN (no fallan). Para no depender de descargar el modelo real de
+embeddings (~1.1GB), se sustituye por uno falso pero determinista con la
+misma dimensión (EMBEDDING_DIM, 768 por defecto).
 
 Ejecutar:
-    cd backend
-    pip install pytest
-    DATABASE_URL=postgresql://postgres:postgres@localhost:5432/despacho_ia pytest -v
+    pip install -r requirements-dev.txt
+    pytest backend -v
+    DATABASE_URL=postgresql://postgres:postgres@localhost:5432/despacho_ia pytest backend -v
 
 Consejo: usa una tabla de test (PG_TABLE=chunks_test) para no tocar tus datos:
     PG_TABLE=chunks_test DATABASE_URL=... pytest -v
@@ -20,8 +22,11 @@ Consejo: usa una tabla de test (PG_TABLE=chunks_test) para no tocar tus datos:
 import os
 import math
 
-import numpy as np
 import pytest
+
+# rag_engine importa psycopg; sin él (o sin numpy) se saltan estos tests.
+pytest.importorskip("psycopg")
+np = pytest.importorskip("numpy")
 
 # Usar una tabla separada para los tests por defecto (no pisar datos reales)
 os.environ.setdefault("PG_TABLE", "chunks_test")
@@ -37,7 +42,7 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 # ─────────────────────────────────────────────────────────────────────────────
 
 class _FakeModel:
-    DIM = rag_engine.EMBEDDING_DIM  # 384, para casar con la columna vector(384)
+    DIM = rag_engine.EMBEDDING_DIM  # 768, para casar con la columna vector(768)
 
     def encode(self, texts, normalize_embeddings=True, show_progress_bar=False):
         vectors = []
