@@ -372,7 +372,7 @@
           <div class="empty-title">Asistente Jurídico IA</div>
           <div class="empty-desc">
             Consulta cualquier expediente, cliente o caso en lenguaje natural.<br>
-            Todo se procesa en local. Ningún dato sale de tu red.
+            Los expedientes y el modelo de IA están en el equipo del despacho.
           </div>
           <div class="suggestions">
             <div class="suggestion-label">PREGUNTAS DE EJEMPLO</div>
@@ -396,8 +396,8 @@
           <button class="btn-send" id="btn-send" title="Enviar (Enter)">→</button>
         </div>
         <div class="input-footer">
-          <span>🔒 LOCAL · CONFIDENCIAL · GDPR</span>
-          <span id="model-label">modelo: mistral</span>
+          <span>🔒 LOCAL · CONFIDENCIAL</span>
+          <span id="model-label">modelo: por defecto</span>
         </div>
       </div>
     </div>
@@ -419,7 +419,7 @@
     </div>
     <div class="modal-field">
       <div class="modal-label">MODELO OLLAMA</div>
-      <input class="modal-input" id="cfg-model" type="text" placeholder="mistral" />
+      <input class="modal-input" id="cfg-model" type="text" placeholder="Vacío = el modelo por defecto del servidor" />
     </div>
     <div class="modal-footer">
       <button class="btn-secondary" id="btn-modal-cancel">Cancelar</button>
@@ -438,9 +438,13 @@
 
 const state = {
   // Configuración del servidor (editable en el modal)
-  serverUrl: localStorage.getItem('serverUrl') || 'http://localhost:8000',
+  // Si la página la sirve el propio backend (http://localhost:8000 o la URL
+  // de ngrok), por defecto se habla con ese mismo servidor.
+  serverUrl: localStorage.getItem('serverUrl') ||
+             (location.protocol.startsWith('http') ? location.origin : 'http://localhost:8000'),
   token:     localStorage.getItem('token')     || '',
-  model:     localStorage.getItem('model')     || 'mistral',
+  // Vacío = usar el modelo por defecto del servidor (OLLAMA_MODEL)
+  model:     localStorage.getItem('model')     || '',
 
   // Historial de conversación (se envía al backend para contexto)
   history: [],
@@ -459,9 +463,13 @@ const state = {
 // Todas las llamadas al backend pasan por aquí para manejar el token y errores
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Cabecera que evita la página de aviso de ngrok (plan gratuito) en las
+// peticiones de la app; fuera de ngrok se ignora.
+const NGROK_HEADER = { 'ngrok-skip-browser-warning': '1' };
+
 async function apiGet(path) {
   const res = await fetch(state.serverUrl + path, {
-    headers: { 'X-Access-Token': state.token }
+    headers: { 'X-Access-Token': state.token, ...NGROK_HEADER }
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -475,7 +483,8 @@ async function apiPost(path, body) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Access-Token': state.token
+      'X-Access-Token': state.token,
+      ...NGROK_HEADER
     },
     body: JSON.stringify(body)
   });
@@ -489,7 +498,7 @@ async function apiPost(path, body) {
 async function apiDelete(path) {
   const res = await fetch(state.serverUrl + path, {
     method: 'DELETE',
-    headers: { 'X-Access-Token': state.token }
+    headers: { 'X-Access-Token': state.token, ...NGROK_HEADER }
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -524,9 +533,14 @@ async function checkHealth() {
 
   try {
     // /health no requiere token
-    const res = await fetch(state.serverUrl + '/health');
+    const res = await fetch(state.serverUrl + '/health', { headers: NGROK_HEADER });
     if (!res.ok) throw new Error();
     const data = await res.json();
+
+    // Sin modelo elegido en CONFIG, mostrar el que usa el servidor
+    if (!state.model && data.modelo_defecto) {
+      document.getElementById('model-label').textContent = `modelo: ${data.modelo_defecto}`;
+    }
 
     if (data.ollama_disponible) {
       dot.className = 'status-dot ok';
@@ -645,7 +659,7 @@ document.getElementById('btn-upload').addEventListener('click', async () => {
   try {
     const res = await fetch(state.serverUrl + '/documentos/subir', {
       method: 'POST',
-      headers: { 'X-Access-Token': state.token },
+      headers: { 'X-Access-Token': state.token, ...NGROK_HEADER },
       body: formData
     });
     if (!res.ok) {
@@ -765,22 +779,27 @@ async function sendQuestion() {
   input.style.height = 'auto';
 
   addMessage('user', question);
-  state.history.push({ role: 'user', content: question });
+  // Historial PREVIO a esta pregunta (la pregunta ya va aparte en 'question';
+  // incluirla también aquí la duplicaba en el prompt).
+  const previousHistory = state.history.slice(-6);  // Últimos 3 turnos
 
   state.loading = true;
   document.getElementById('btn-send').disabled = true;
   showTyping();
 
   try {
-    const data = await apiPost('/chat', {
+    const body = {
       question,
-      history: state.history.slice(-6),  // Últimos 3 turnos para contexto
-      model: state.model,
+      history: previousHistory,
       n_context: 4
-    });
+    };
+    // Solo se envía el modelo si se eligió uno en CONFIG
+    if (state.model) body.model = state.model;
+    const data = await apiPost('/chat', body);
 
     hideTyping();
     addMessage('assistant', data.respuesta, data.fuentes);
+    state.history.push({ role: 'user', content: question });
     state.history.push({ role: 'assistant', content: data.respuesta });
 
     // Mantener historial manejable (máximo 20 mensajes)
@@ -866,7 +885,7 @@ document.getElementById('btn-modal-cancel').addEventListener('click', () => {
 document.getElementById('btn-modal-save').addEventListener('click', () => {
   const url   = document.getElementById('cfg-url').value.trim().replace(/\/$/, '');
   const token = document.getElementById('cfg-token').value.trim();
-  const model = document.getElementById('cfg-model').value.trim() || 'mistral';
+  const model = document.getElementById('cfg-model').value.trim();  // vacío = el del servidor
 
   if (!url) { toast('La URL del servidor es obligatoria', 'err'); return; }
 
@@ -879,7 +898,7 @@ document.getElementById('btn-modal-save').addEventListener('click', () => {
   localStorage.setItem('token', token);
   localStorage.setItem('model', model);
 
-  document.getElementById('model-label').textContent = `modelo: ${model}`;
+  document.getElementById('model-label').textContent = `modelo: ${model || 'por defecto'}`;
   document.getElementById('config-modal').classList.remove('open');
 
   toast('Configuración guardada');
@@ -901,7 +920,7 @@ document.getElementById('config-modal').addEventListener('click', (e) => {
 
 function init() {
   // Actualizar label del modelo
-  document.getElementById('model-label').textContent = `modelo: ${state.model}`;
+  document.getElementById('model-label').textContent = `modelo: ${state.model || 'por defecto'}`;
 
   // Si ya hay token guardado, cargar datos
   if (state.token) {
