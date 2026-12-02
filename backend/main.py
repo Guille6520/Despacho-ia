@@ -4,7 +4,7 @@ main.py
 Servidor FastAPI del sistema RAG para despacho de abogados.
 
 Expone una API REST que el frontend consume para:
-  - Subir documentos (PDF o texto) y indexarlos en ChromaDB
+  - Subir documentos (PDF o texto) y indexarlos en PostgreSQL + pgvector
   - Hacer preguntas en lenguaje natural sobre los expedientes
   - Listar y eliminar documentos indexados
   - Verificar el estado del sistema (Ollama, BD, etc.)
@@ -14,7 +14,7 @@ SEGURIDAD IMPLEMENTADA:
   - Validación estricta de tipos de archivo (solo PDF y texto plano)
   - Tamaño máximo de archivo configurable
   - Sanitización de todos los inputs de usuario
-  - CORS restringido a localhost (no accesible desde otros dominios)
+  - CORS restringido a localhost y a los subdominios de ngrok
   - Sin almacenamiento de logs sensibles (contenido de documentos)
   - Token de autenticación simple para el túnel público
 
@@ -25,6 +25,7 @@ Arrancar el servidor:
 import os
 import re
 import time
+import asyncio
 import logging
 import secrets
 from contextlib import asynccontextmanager
@@ -40,16 +41,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from pydantic import BaseModel, field_validator
 
-from rag_engine import RAGEngine
-from ollama_client import OllamaClient, build_rag_prompt
-
-# Cargar variables del archivo .env (si existe) ANTES de leer os.getenv.
+# Cargar variables del archivo .env (si existe) ANTES de leer os.getenv y
+# ANTES de importar rag_engine/ollama_client, que leen su configuración
+# (EMBEDDING_MODEL, PG_TABLE, OLLAMA_URL...) al importarse.
 # override=False → una variable ya definida en el sistema tiene prioridad.
 try:
     from dotenv import load_dotenv
     load_dotenv(override=False)
 except ImportError:
     pass  # Si python-dotenv no está instalado, seguimos con el entorno tal cual
+
+from rag_engine import RAGEngine  # noqa: E402
+from ollama_client import OllamaClient, build_rag_prompt  # noqa: E402
 
 # ── Configuración de logging ──────────────────────────────────────────────────
 logging.basicConfig(
@@ -145,8 +148,9 @@ _env_origins = os.getenv("ALLOWED_ORIGINS", "")
 ALLOWED_ORIGINS = _DEFAULT_ORIGINS + [
     o.strip() for o in _env_origins.split(",") if o.strip()
 ]
-# Regex que cubre las URLs dinámicas de ngrok (cambian en cada sesión)
-ALLOWED_ORIGIN_REGEX = r"https://.*\.ngrok(-free)?\.(app|io)"
+# Regex que cubre las URLs de ngrok (*.ngrok-free.app, *.ngrok-free.dev,
+# *.ngrok.app, *.ngrok.io...)
+ALLOWED_ORIGIN_REGEX = r"https://[a-zA-Z0-9-]+\.ngrok(-free)?\.(app|dev|io)"
 
 # ── Inicialización de servicios ───────────────────────────────────────────────
 
@@ -334,7 +338,7 @@ async def health_check():
     No requiere autenticación para facilitar comprobaciones de estado.
     """
     ollama_ok = await ollama.is_available()
-    stats = rag.get_stats()
+    stats = await asyncio.to_thread(rag.get_stats)
 
     return {
         "status": "ok",
@@ -377,7 +381,7 @@ async def chat(
 
     Flujo:
       1. Rate limiting por IP
-      2. Buscar chunks relevantes en ChromaDB
+      2. Buscar chunks relevantes en PostgreSQL (pgvector)
       3. Construir prompt con contexto
       4. Enviar prompt a Ollama
       5. Devolver respuesta + fuentes
@@ -390,7 +394,7 @@ async def chat(
     check_rate_limit(client_ip, limit=RATE_LIMIT_CHAT)
 
     # Verificar que hay documentos indexados
-    if rag.get_stats()["total_chunks"] == 0:
+    if (await asyncio.to_thread(rag.get_stats))["total_chunks"] == 0:
         raise HTTPException(
             status_code=400,
             detail="No hay expedientes indexados. Sube documentos primero."
@@ -407,8 +411,11 @@ async def chat(
         )
 
     # ── Fase 1: Recuperación (el "R" de RAG) ──────────────────────────────────
-    # Buscar chunks relevantes para la pregunta
-    context_chunks = rag.search(
+    # Buscar chunks relevantes para la pregunta. Calcular el embedding y
+    # consultar Postgres es trabajo bloqueante: se hace en un hilo aparte para
+    # no congelar el servidor (y las demás peticiones) mientras tanto.
+    context_chunks = await asyncio.to_thread(
+        rag.search,
         query=request_body.question,
         n_results=request_body.n_context,
         filters=request_body.filtros
@@ -537,14 +544,20 @@ async def upload_document(
 
     # ── Procesamiento según tipo de archivo ───────────────────────────────────
     try:
+        # Indexar (trocear + embeddings + insertar) en un hilo aparte: puede
+        # tardar segundos y no debe bloquear el resto de peticiones.
         if ext == ".pdf":
-            chunks_count = rag.add_pdf(content, doc_id=expediente_id, metadata=metadata)
+            chunks_count = await asyncio.to_thread(
+                rag.add_pdf, content, doc_id=expediente_id, metadata=metadata
+            )
         else:  # .txt
             try:
                 text = content.decode("utf-8")
             except UnicodeDecodeError:
                 text = content.decode("latin-1")  # Fallback para textos en español con tildes
-            chunks_count = rag.add_document(text, doc_id=expediente_id, metadata=metadata)
+            chunks_count = await asyncio.to_thread(
+                rag.add_document, text, doc_id=expediente_id, metadata=metadata
+            )
 
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
@@ -559,6 +572,10 @@ async def upload_document(
     try:
         destino = DATA_PATH / f"{expediente_id}{ext}"
         destino.write_bytes(content)
+        # Si antes se subió con la otra extensión (p. ej. .txt y ahora .pdf),
+        # borrar ese original antiguo para no descargar una versión obsoleta.
+        for otra_ext in ALLOWED_EXTENSIONS - {ext}:
+            (DATA_PATH / f"{expediente_id}{otra_ext}").unlink(missing_ok=True)
     except OSError as e:
         # Si falla el guardado, el documento YA está indexado, así que no
         # abortamos: solo avisamos en el log.
@@ -637,6 +654,18 @@ async def delete_document(
                 logger.warning(f"No se pudo borrar el original de '{expediente_id}': {e}")
 
     return {"mensaje": f"Expediente '{expediente_id}' eliminado correctamente"}
+
+
+@app.get("/", include_in_schema=False)
+async def frontend():
+    """
+    Sirve la interfaz web (frontend/index.html) desde el propio servidor.
+
+    Así, al compartir con ngrok, el cliente solo tiene que abrir la URL que
+    da ngrok en el navegador. Abrir el index.html como archivo sigue
+    funcionando igual que antes.
+    """
+    return FileResponse(PROJECT_ROOT / "frontend" / "index.html")
 
 
 # El arranque y el apagado se gestionan arriba, en la función 'lifespan'.

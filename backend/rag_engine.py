@@ -10,7 +10,7 @@ tabla SQL.
 Responsabilidades:
   1. Convertir documentos de texto/PDF en "chunks" manejables
   2. Generar embeddings (vectores numéricos) de cada chunk
-  3. Almacenar esos vectores en una tabla de Postgres (columna vector(384))
+  3. Almacenar esos vectores en una tabla de Postgres (columna vector(768))
   4. Dada una pregunta, recuperar los chunks más relevantes por distancia
      coseno usando el operador <=> de pgvector
 
@@ -44,13 +44,22 @@ logger = logging.getLogger(__name__)
 
 # Nombre del modelo. E5 multilingüe (~1.1GB), muy bueno recuperando en
 # español. Requiere prefijos "query:" / "passage:" (ver más abajo).
+# Se puede cambiar con EMBEDDING_MODEL en el .env, pero entonces hay que
+# ajustar también EMBEDDING_DIM (y los prefijos si el modelo usa otros) y
+# REINDEXAR: los vectores de un modelo no sirven para otro.
 EMBEDDING_MODEL_NAME = os.getenv(
     "EMBEDDING_MODEL", "intfloat/multilingual-e5-base"
 )
 
 # Dimensión que produce ese modelo (768). DEBE coincidir con la columna
 # vector(768) de la tabla en Postgres (ver schema.sql).
-EMBEDDING_DIM = 768
+EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "768"))
+
+# Prefijos que el modelo espera delante de la pregunta y de cada fragmento.
+# Los de E5 son "query: " y "passage: ". Otros modelos usan otros (o ninguno,
+# como bge-m3: deja ambos vacíos).
+QUERY_PREFIX = os.getenv("EMBEDDING_QUERY_PREFIX", "query: ")
+PASSAGE_PREFIX = os.getenv("EMBEDDING_PASSAGE_PREFIX", "passage: ")
 
 # Caché del modelo cargado (singleton): cargarlo tarda y ocupa RAM, así que
 # se hace una sola vez.
@@ -94,15 +103,16 @@ def _embed_batch(texts: List[str]) -> List[List[float]]:
 #   - "passage: " delante de cada fragmento que se almacena
 #   - "query: "   delante de la pregunta de búsqueda
 # Sin estos prefijos la calidad de recuperación cae de forma notable.
+# (Configurables con EMBEDDING_PASSAGE_PREFIX / EMBEDDING_QUERY_PREFIX.)
 
 def _embed_passages(texts: List[str]) -> List[List[float]]:
     """Embeddings de los fragmentos a almacenar (prefijo 'passage: ')."""
-    return _embed_batch([f"passage: {t}" for t in texts])
+    return _embed_batch([f"{PASSAGE_PREFIX}{t}" for t in texts])
 
 
 def _embed_query(text: str) -> List[float]:
     """Embedding de la pregunta de búsqueda (prefijo 'query: ')."""
-    return _embed_batch([f"query: {text}"])[0]
+    return _embed_batch([f"{QUERY_PREFIX}{text}"])[0]
 
 
 def _vec_literal(vec: List[float]) -> str:
@@ -284,6 +294,23 @@ class RAGEngine:
                     created_at    TIMESTAMPTZ DEFAULT now()
                 );
             """)
+
+            # 2b. Si la tabla ya existía con OTRA dimensión (p. ej. se cambió
+            #     el modelo de embeddings), avisar claramente en vez de fallar
+            #     después con un error críptico al insertar o buscar.
+            cur.execute(
+                "SELECT atttypmod FROM pg_attribute "
+                "WHERE attrelid = to_regclass(%s) AND attname = 'embedding';",
+                (TABLE_NAME,),
+            )
+            fila = cur.fetchone()
+            if fila and fila[0] not in (None, -1) and fila[0] != EMBEDDING_DIM:
+                raise RuntimeError(
+                    f"La tabla '{TABLE_NAME}' guarda vectores de {fila[0]} "
+                    f"dimensiones, pero el modelo configurado produce "
+                    f"{EMBEDDING_DIM}. Si has cambiado de modelo de embeddings "
+                    "hay que reindexar (ver README)."
+                )
 
             # 3. Índice por doc_id (para listar/borrar rápido)
             cur.execute(
