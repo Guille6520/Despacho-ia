@@ -8,15 +8,19 @@ env/
 
 # ── Secretos y configuración local ────────────────────────
 .env
-.access_token           # token de acceso generado en local
+# Token de acceso generado en local
+.access_token
 
 # ── Datos que NO deben subirse al repositorio ─────────────
 # (Los vectores viven ahora en PostgreSQL, fuera del repo.)
-datos/expedientes/*     # documentos reales de clientes (¡confidenciales!)
+# Documentos reales de clientes (¡confidenciales!). Git no admite comentarios
+# al final de una línea: por eso cada comentario va en su propia línea.
+datos/expedientes/*
 !datos/expedientes/.gitkeep
 
 # ── Binarios pesados ──────────────────────────────────────
-*.exe                   # p. ej. OllamaSetup.exe (2GB) no va en el repo
+# p. ej. OllamaSetup.exe (2 GB) no va en el repo
+*.exe
 
 # ── Sistema operativo ─────────────────────────────────────
 .DS_Store
