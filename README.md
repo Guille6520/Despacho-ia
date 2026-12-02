@@ -1,6 +1,12 @@
 # ⚖️ Despacho IA — Sistema RAG Jurídico Local
 
-**100% local. Ningún dato sale de tu red. GDPR compliant.**
+[![CI](https://github.com/Guille6520/Despacho-ia/actions/workflows/ci.yml/badge.svg)](https://github.com/Guille6520/Despacho-ia/actions/workflows/ci.yml)
+
+**Los expedientes, la base de datos y el modelo de IA se quedan en el equipo
+del despacho.** Ninguna consulta se envía a un servicio de IA externo. Si
+compartes el acceso con ngrok, el tráfico entre el cliente y tu equipo pasa
+por los servidores de ngrok (cifrado con HTTPS). Esto ayuda a cumplir la
+normativa de protección de datos, pero no la garantiza por sí solo.
 
 ## Arquitectura
 ```
@@ -16,17 +22,22 @@ abrir e inspeccionar los datos con **TablePlus** como cualquier tabla SQL.
 ## Instalación (una sola vez)
 
 ### 1. Instalar Ollama + modelo
-- Descarga Ollama: https://ollama.ai
-- En terminal: `ollama pull qwen3:8b`
+- Descarga Ollama: https://ollama.com
+- En terminal: `ollama pull qwen3:8b` (~5 GB)
+- Puedes usar otro modelo con `OLLAMA_MODEL` en el `.env` (p. ej.
+  `qwen3.5:9b` si tienes 16 GB de RAM o más) o desde ⚙ CONFIG.
+- Por defecto se desactiva el "razonamiento" de qwen3 (`OLLAMA_THINK=0`):
+  responde más rápido y no se queda sin tokens a mitad de respuesta.
 
 ### 2. PostgreSQL + pgvector
 - Instala PostgreSQL (https://www.postgresql.org) y la extensión pgvector.
 - Crea la base de datos (desde TablePlus o psql): `CREATE DATABASE despacho_ia;`
 - Activa la extensión: `CREATE EXTENSION IF NOT EXISTS vector;`
-  (o ejecuta `schema.sql`, que además crea la tabla y los índices)
+  (o ejecuta `schema.sql`, que además crea la tabla y los índices;
+  el índice HNSW necesita pgvector 0.5 o superior)
 - Copia `.env.example` a `.env` y pon tu `DATABASE_URL`.
 
-### 3. Python 3.10+
+### 3. Python 3.11+
 - Descarga: https://python.org
 - Instalar deps: `pip install -r requirements.txt`
 - ⚠️ La **primera** vez que arranques, se descargará el modelo de embeddings
@@ -46,8 +57,8 @@ abrir e inspeccionar los datos con **TablePlus** como cualquier tabla SQL.
 
 ## Uso
 
-1. Abre `frontend/index.html` en el navegador
-2. Click en ⚙ CONFIG → introduce URL (`http://localhost:8000`) y el token que aparece en consola
+1. Abre http://localhost:8000 en el navegador (o `frontend/index.html`)
+2. Click en ⚙ CONFIG → comprueba la URL (`http://localhost:8000`) e introduce el token que aparece en consola
 3. Sube expedientes (PDF o TXT) desde el panel lateral
 4. Haz preguntas en lenguaje natural
 
@@ -58,9 +69,12 @@ abrir e inspeccionar los datos con **TablePlus** como cualquier tabla SQL.
 Con el servidor corriendo, en otra terminal:
 ```bash
 ngrok http 8000
-# Te da: https://abc123.ngrok-free.app
+# Te da algo como: https://abc123.ngrok-free.dev
 ```
-El cliente entra a esa URL. El token es el mismo del servidor.
+El cliente entra a esa URL (ngrok gratuito muestra antes una página de
+aviso: hay que pulsar "Visit Site") y pone el token en ⚙ CONFIG. El token
+es el mismo del servidor. Recuerda que, mientras el túnel está abierto, las
+preguntas, respuestas y documentos que se suban pasan por ngrok.
 
 ---
 
@@ -69,14 +83,17 @@ El cliente entra a esa URL. El token es el mismo del servidor.
 despacho-ia/
 ├── arrancar.sh / arrancar.bat
 ├── requirements.txt
+├── requirements-dev.txt # pytest (tests)
+├── .env.example         # Plantilla de configuración (cópiala a .env)
 ├── schema.sql           # Tabla + índices de Postgres (para TablePlus/psql)
 ├── backend/
 │   ├── main.py          # API FastAPI + seguridad
 │   ├── rag_engine.py    # PostgreSQL + pgvector + embeddings
 │   ├── ollama_client.py # Cliente LLM local
-│   └── test_rag.py      # Tests
+│   ├── test_rag.py      # Tests del motor RAG (los de Postgres necesitan DATABASE_URL)
+│   └── test_ollama_client.py # Tests del cliente Ollama (sin red)
 ├── frontend/
-│   └── index.html       # UI completa
+│   └── index.html       # UI completa (también se sirve en http://localhost:8000)
 └── datos/expedientes/   # Archivos originales subidos (confidenciales)
 ```
 Los vectores se guardan en tu PostgreSQL, no en un archivo del proyecto.
@@ -87,17 +104,35 @@ no coincidencia de palabras clave. Entiende sinónimos: preguntar por
 "despido" encuentra expedientes que hablan de "extinción de contrato".
 Puedes filtrar por metadatos (tipo, cliente) enviando `filtros` en `/chat`.
 
+El modelo por defecto es `intfloat/multilingual-e5-base` (768 dimensiones).
+Se puede cambiar con `EMBEDDING_MODEL`, `EMBEDDING_DIM` y los prefijos
+`EMBEDDING_QUERY_PREFIX` / `EMBEDDING_PASSAGE_PREFIX` (ver `.env.example`).
+**Si lo cambias hay que reindexar**: los vectores de un modelo no valen para
+otro. Borra la tabla (`DROP TABLE chunks;`), arranca de nuevo y vuelve a subir
+los expedientes desde `datos/expedientes/`. Si la dimensión no coincide, el
+servidor avisa al arrancar.
+
 ## Archivos originales
 Cada documento que subes se guarda en `datos/expedientes/`. Sirve para
 reindexar si cambias de modelo y para descargar la fuente desde
 `GET /documentos/{id}/original`. Esa carpeta es confidencial y está en
 `.gitignore`: nunca se sube al repositorio.
 
+## Tests
+```bash
+pip install -r requirements-dev.txt
+pytest backend -v
+```
+Los tests de Postgres se saltan si no defines `DATABASE_URL` (usan la tabla
+`chunks_test`). GitHub Actions ejecuta el resto en cada push.
+
 ## Seguridad implementada
 - Token de acceso **estable** (se guarda en `.access_token` o vía `.env`)
 - Comparación del token en tiempo constante (`compare_digest`)
 - CORS restringido a localhost + subdominios de ngrok (ya no `*`)
-- Rate limiting: 20 req/min por IP
+- Con ngrok, todo va cifrado con HTTPS hasta los servidores de ngrok
+- Rate limiting: 20 req/min por IP (con ngrok todas las peticiones llegan
+  desde la IP local del túnel, así que el límite es conjunto)
 - Validación estricta de archivos (solo PDF/TXT, máx 20MB)
 - Sanitización de todos los inputs
 - Sin logs de contenido de documentos

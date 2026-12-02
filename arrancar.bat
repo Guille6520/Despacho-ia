@@ -44,7 +44,7 @@ if %errorlevel% neq 0 (
     curl -s http://localhost:11434/api/tags >nul 2>&1
     if %errorlevel% neq 0 (
         echo ✗ Ollama no disponible.
-        echo   Descargalo desde: https://ollama.ai
+        echo   Descargalo desde: https://ollama.com
         echo   Despues ejecuta en una terminal: ollama pull qwen3:8b
         pause
         exit /b 1
@@ -66,7 +66,7 @@ echo.
 echo Para compartir con el cliente:
 echo   1. Descarga ngrok desde https://ngrok.com
 echo   2. En otra ventana: ngrok http 8000
-echo   3. Cambia la URL en CONFIG del frontend
+echo   3. El cliente abre la URL que da ngrok y pone el token en CONFIG
 echo.
 echo ══════════════════════════════════════════
 echo.
