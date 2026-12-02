@@ -8,6 +8,10 @@ compartes el acceso con ngrok, el tráfico entre el cliente y tu equipo pasa
 por los servidores de ngrok (cifrado con HTTPS). Esto ayuda a cumplir la
 normativa de protección de datos, pero no la garantiza por sí solo.
 
+![Demostración: configurar el token, subir un expediente, preguntar y ver la respuesta con su fuente](docs/demo.gif)
+
+*Grabación de la aplicación real en un portátil sin GPU, con qwen3:8b y expedientes ficticios. La respuesta tardó unos 70 s y esa espera se ha recortado. Vídeo en [docs/demo.mp4](docs/demo.mp4).*
+
 ## Arquitectura
 ```
 [Frontend HTML] → [FastAPI Backend] → [PostgreSQL + pgvector]  (búsqueda)
