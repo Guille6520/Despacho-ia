@@ -12,20 +12,43 @@ Cliente para comunicarse con Ollama, el servidor de LLM local.
   Si en el futuro quieres cambiar de modelo o proveedor, solo cambias este archivo.
 
 Instalación de Ollama (el usuario lo hace en su PC):
-  1. Descargar desde https://ollama.ai
+  1. Descargar desde https://ollama.com
   2. En terminal: ollama pull qwen3:8b  (o el modelo que prefieras)
   3. Ollama queda corriendo en http://localhost:11434
 """
 
+import os
+import re
 import logging
-from typing import Optional, AsyncGenerator
+from typing import Optional
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
-# URL base de Ollama (siempre local, nunca sale a internet)
-OLLAMA_BASE_URL = "http://localhost:11434"
+# URL base de Ollama (siempre local, nunca sale a internet).
+# Se puede cambiar con la variable OLLAMA_URL si Ollama escucha en otro puerto.
+OLLAMA_BASE_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+
+# Ventana de contexto en tokens. 4096 basta para varios expedientes + pregunta;
+# súbela (p. ej. 8192) con OLLAMA_NUM_CTX si tienes RAM/VRAM de sobra.
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
+
+# Qwen3 (y otros modelos "con razonamiento") piensan antes de responder si no
+# se les dice lo contrario. Ese razonamiento gasta tokens de num_predict y
+# tiempo, así que por defecto lo desactivamos (think=false). Ponlo a 1 con
+# OLLAMA_THINK=1 si prefieres respuestas más razonadas aunque más lentas.
+OLLAMA_THINK = os.getenv("OLLAMA_THINK", "0").strip().lower() in ("1", "true", "si", "sí")
+
+# Versiones antiguas de Ollama devuelven el razonamiento dentro del texto,
+# entre etiquetas <think>...</think>. Lo quitamos para no mostrarlo al abogado.
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+def _quitar_razonamiento(texto: str) -> str:
+    """Elimina los bloques <think>...</think> de una respuesta del LLM."""
+    return _THINK_RE.sub("", texto).strip()
+
 
 # Timeout en segundos para respuestas del LLM
 # Los modelos locales pueden tardar 5-30s según el hardware
@@ -60,7 +83,7 @@ class OllamaClient:
         try:
             response = await self._client.get("/api/tags", timeout=3.0)
             return response.status_code == 200
-        except (httpx.ConnectError, httpx.TimeoutException):
+        except httpx.HTTPError:
             return False
 
     async def list_models(self) -> list:
@@ -108,11 +131,13 @@ class OllamaClient:
             "model": model,
             "prompt": prompt,
             "stream": False,  # False = esperar respuesta completa (más simple)
+            # think: activa/desactiva el razonamiento previo de los modelos
+            # que lo tienen (qwen3...). En los que no lo tienen, false no hace nada.
+            "think": OLLAMA_THINK,
             "options": {
                 "temperature": temperature,
-                # num_ctx: ventana de contexto en tokens
-                # 4096 es suficiente para varios expedientes + pregunta
-                "num_ctx": 4096,
+                # num_ctx: ventana de contexto en tokens (ver OLLAMA_NUM_CTX)
+                "num_ctx": OLLAMA_NUM_CTX,
                 # num_predict: máximo de tokens en la respuesta
                 "num_predict": 1024,
             }
@@ -133,10 +158,18 @@ class OllamaClient:
                     f"Modelo '{model}' no encontrado. "
                     f"Instálalo con: ollama pull {model}"
                 )
-            response.raise_for_status()
+            if response.is_error:
+                # Ollama explica el fallo en el campo "error" del JSON
+                try:
+                    detalle = response.json().get("error", "")
+                except ValueError:
+                    detalle = response.text[:200]
+                raise RuntimeError(
+                    f"Ollama devolvió un error ({response.status_code}): {detalle}"
+                )
 
             data = response.json()
-            answer = data.get("response", "").strip()
+            answer = _quitar_razonamiento(data.get("response", ""))
 
             logger.info(f"Respuesta recibida: {len(answer)} caracteres")
             return answer
