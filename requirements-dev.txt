@@ -1,6 +1,6 @@
 # Dependencias para ejecutar los tests (pytest).
 # Los tests que necesitan PostgreSQL se saltan si no hay DATABASE_URL.
 pytest==9.2.0
-numpy==2.5.5
+numpy>=2.2,<3        # 2.5 ya no publica ruedas para Python 3.11
 httpx==0.28.1
 psycopg[binary]==3.3.9
